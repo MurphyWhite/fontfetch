@@ -16,11 +16,10 @@ func expect(_ result: Bool, _ label: String) throws {
 }
 
 let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-func fixture(_ filename: String, _ contents: [String: String]) throws -> URL {
+func fixture(_ filename: String, _ contents: [String: String], binary: [String: Data] = [:]) throws -> URL {
     let url = root.appendingPathComponent(filename)
     let archive = try Archive(url: url, accessMode: .create)
-    for (key, text) in contents {
-        let data = Data(text.utf8)
+    for (key, data) in contents.mapValues({ Data($0.utf8) }).merging(binary, uniquingKeysWith: { _, data in data }) {
         try archive.addEntry(with: key, type: .file, uncompressedSize: Int64(data.count),
                              compressionMethod: .deflate) { offset, length in
             data.subdata(in: Int(offset)..<(Int(offset) + length))
@@ -130,8 +129,12 @@ func runTests() async throws {
     let inspector = Inspector(fonts: inventory)
     let report = await inspector.run([doc, ppt, xls])
     let lato = report.findings.first { $0.name == "Lato" }
-    try expect(lato?.documents.count == 2 && lato?.status == .available && report.missing == report.findings.count - 2, "跨文档去重、离线识别")
+    try expect(lato?.documents.count == 2 && lato?.status == .available && report.missing == report.findings.count - 3, "跨文档去重、离线识别")
     try expect(report.findings.first { $0.name == "Header" }?.status == .manual, "无授权来源时不替换")
+
+    try expect(report.findings.first { $0.name == "Body Font" }?.status == .unknown,
+               "无缓存公式不虚构用字、不计入缺失")
+    try await coverageTests()
 
     let broken = try fixture("bad.docx", ["word/document.xml": "<document><body></document>"])
     let entity = try fixture("dtd.docx", ["word/document.xml": "<!DOCTYPE document><document/>"])

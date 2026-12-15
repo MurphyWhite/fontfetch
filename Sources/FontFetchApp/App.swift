@@ -172,7 +172,7 @@ struct ContentView: View {
             HStack {
                 Picker("显示", selection: $model.missingOnly) {
                     Text("全部 \(report.findings.count)").tag(false)
-                    Text("本机缺失 \(report.missing)").tag(true)
+                    Text("待补齐 \(report.missing)").tag(true)
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 if report.findings.contains(where: { $0.status == .available || $0.status == .failed }) {
@@ -190,9 +190,9 @@ struct ContentView: View {
                         Divider()
                     }
                     if model.missingOnly && report.missing == 0 && !report.findings.isEmpty {
-                        Label("已识别的字体均在本机可用", systemImage: "checkmark.circle").padding(32)
+                        Label("没有已确认需补齐的字体", systemImage: "checkmark.circle").padding(32)
                     }
-                    ForEach(report.findings.filter { !model.missingOnly || $0.status != .installed }) { item in
+                    ForEach(report.findings.filter { !model.missingOnly || $0.needsFont }) { item in
                         FontRow(item: item, many: model.files.count > 1)
                         Divider()
                     }
@@ -209,9 +209,9 @@ struct FontRow: View {
     let many: Bool
     private var color: Color {
         switch item.status {
-        case .installed: return .green
+        case .installed, .embedded: return .green
         case .failed: return .red
-        case .manual: return .orange
+        case .manual, .unknown: return .orange
         default: return .indigo
         }
     }
@@ -222,10 +222,15 @@ struct FontRow: View {
                 .frame(width: 36, height: 36).background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.name).font(.headline)
-                if item.status != .installed { Text(item.detail).font(.callout).foregroundStyle(.secondary) }
-                if many {
-                    Text(item.documents.map { ($0 as NSString).lastPathComponent }.joined(separator: "、"))
-                        .font(.caption).foregroundStyle(.secondary).help(item.documents.joined(separator: "\n"))
+                ForEach(Array((item.evidence ?? []).enumerated()), id: \.offset) { _, row in
+                    let filename = (row.document as NSString).lastPathComponent
+                    Text((many ? filename + " · " : "") + row.reason)
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true).help(row.document)
+                }
+                if item.needsFont {
+                    Text(item.detail).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer()

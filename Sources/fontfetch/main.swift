@@ -46,10 +46,12 @@ if json {
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     print(String(decoding: try encoder.encode(report), as: UTF8.self))
 } else {
-    print("检查 \(files.count) 份文档，识别 \(report.findings.count) 种字体，本机缺失 \(report.missing) 种")
+    print("检查 \(files.count) 份文档，识别 \(report.findings.count) 种字体，待补齐 \(report.missing) 种")
     for item in report.findings {
         print("[\(item.status.title)] \(item.name)  \(item.detail)")
-        if files.count > 1 { print("  " + item.documents.joined(separator: "、")) }
+        for row in item.evidence ?? [] {
+            print("  " + (files.count > 1 ? row.document + " · " : "") + row.reason)
+        }
         if let file = item.file { print("  " + file) }
     }
     for warning in report.warnings { print("[提示] " + warning) }

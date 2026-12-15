@@ -96,9 +96,7 @@ final class OfficePackage {
             let ids = Set(refs.children.compactMap { item in
                 item.attributes.first { $0.key.hasSuffix(":id") }?.value
             })
-            if !ids.isEmpty {
-                return try linked(main, type: type, ids: ids)
-            }
+            return try linked(main, type: type, ids: ids)
         }
         return entries.keys.filter {
             $0.hasPrefix(prefix) && $0.hasSuffix(".xml") && !$0.dropFirst(prefix.count).contains("/")
@@ -107,9 +105,15 @@ final class OfficePackage {
 
     func read(_ path: String, cached: Bool = false) throws -> Element {
         if let existing = cache[path] { return existing }
+        let root = try XMLTree().read(data(path), path: path)
+        if cached { cache[path] = root }
+        return root
+    }
+
+    func data(_ path: String) throws -> Data {
         guard let entry = entries[path] else { throw CheckError("文档缺少 \(path)") }
         let limit = min(32 * 1024 * 1024, remaining)
-        let tooLarge = CheckError("文档 XML 超出大小限制（\(path)）")
+        let tooLarge = CheckError("文档部件超出大小限制（\(path)）")
         guard entry.uncompressedSize <= limit else { throw tooLarge }
         var data = Data()
         let crc = try archive.extract(entry) { chunk in
@@ -120,9 +124,7 @@ final class OfficePackage {
             throw CheckError("文档数据损坏（\(path)）")
         }
         remaining -= data.count
-        let root = try XMLTree().read(data, path: path)
-        if cached { cache[path] = root }
-        return root
+        return data
     }
 
     func optional(_ path: String) throws -> Element? {
@@ -130,14 +132,16 @@ final class OfficePackage {
     }
 
     // Resolve internal OPC relationships only. Targets are keys in the ZIP, never filesystem URLs.
-    func linked(_ path: String, type: String, ids: Set<String>? = nil) throws -> [String] {
+    func linked(_ path: String, type: String, ids: Set<String>? = nil, strict: Bool = false) throws -> [String] {
         let directory = (path as NSString).deletingLastPathComponent
         let rels = directory + "/_rels/" + (path as NSString).lastPathComponent + ".rels"
         guard let links = try optional(rels) else { return [] }
-        return links.children.compactMap { link in
-            if let ids, !ids.contains(link["Id"] ?? "") { return nil }
-            guard link["Type"]?.hasSuffix("/" + type) == true, link["TargetMode"] != "External",
-                  let target = link["Target"] else { return nil }
+        let selected = links.children.filter { link in
+            link["Type"]?.hasSuffix("/" + type) == true && (ids?.contains(link["Id"] ?? "") ?? true)
+        }
+        let targets = selected.compactMap { link -> String? in
+            guard (link["TargetMode"] ?? "Internal") == "Internal",
+                  let target = link["Target"], !target.isEmpty, !target.contains(":") else { return nil }
             var parts = target.hasPrefix("/") ? [] : directory.split(separator: "/").map(String.init)
             for part in target.split(separator: "/") {
                 if part == ".." {
@@ -146,5 +150,9 @@ final class OfficePackage {
             }
             return parts.joined(separator: "/")
         }
+        if strict && (targets.count != selected.count || links.name != "Relationships") {
+            throw CheckError("内嵌字体或字体表关系无效")
+        }
+        return targets
     }
 }

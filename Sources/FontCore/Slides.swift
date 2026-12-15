@@ -57,26 +57,35 @@ public struct PowerPointReader: DocumentReader {
                     for run in node.children where run.name == "r" || run.name == "fld" {
                         guard let text = run.child("t")?.text else { continue }
                         let props = [run.child("rPr")].compactMap { $0 } + layers
-                        for script in Script.used(in: text) {
+                        let style = FontStyle(bold: ["1","true"].contains(props.lazy.compactMap { $0["b"] }.first),
+                                              italic: ["1","true"].contains(props.lazy.compactMap { $0["i"] }.first))
+                        for (script, characters) in Script.groups(text) {
                             func first(_ key: String) -> String? {
                                 props.lazy.compactMap { $0.child(key)?["typeface"] }.first { !$0.isEmpty }
                             }
                             let lang = props.lazy.compactMap { $0["lang"] }.first
-                            if let name = first(script.drawingKey) ?? first("latin") {
+                            if let name = first(script.drawingKey) {
                                 if name.hasPrefix("+mj-") || name.hasPrefix("+mn-") {
-                                    result.add(theme.resolve(name, script: script, language: lang) ?? name)
-                                } else { result.add(name) }
+                                    let resolved = theme.resolve(name, script: script, language: lang)
+                                    result.add(resolved ?? name, characters: characters, style: style)
+                                } else { result.add(name, characters: characters, style: style) }
                             } else if let ref, ref == "major" || ref == "minor" {
                                 if let name = theme.resolve(ref, script: script, language: lang) {
-                                    result.add(name)
+                                    result.add(name, characters: characters, style: style)
                                 } else { result.warnings.insert("无法解析主题字体 \(ref)") }
-                            }
+                            } else { result.warnings.insert("部分文字无法确定对应字体，已跳过") }
                         }
                     }
                 }
                 for child in node.children { scan(child, shape: shape, body: body) }
             }
             scan(slide, shape: nil, body: nil)
+        }
+        for entry in presentation?.child("embeddedFontLst")?.children ?? [] {
+            guard let family = entry.child("font")?["typeface"] else { continue }
+            for face in result.usage.keys where face.key == fontKey(family) {
+                result.embedded[face] = .unknown("暂不支持核验 PowerPoint 内嵌字体")
+            }
         }
         return result
     }

@@ -17,14 +17,27 @@ public struct ExcelReader: DocumentReader {
         let theme = Theme(try package.optional("xl/theme/theme1.xml"))
         var result = References()
 
-        func record(_ font: Element?, _ text: String) {
-            let name = font?.child("rFont")?["val"] ?? font?.child("name")?["val"]
-            if let scheme = font?.child("scheme")?["val"], ["major","minor"].contains(scheme) {
-                for script in Script.used(in: text) {
-                    if let resolved = theme.resolve(scheme, script: script) ?? name { result.add(resolved) }
-                    else { result.warnings.insert("无法解析主题字体 \(scheme)") }
-                }
-            } else { result.add(name) }
+        func record(_ font: Element?, _ text: String?, overrides: Element? = nil) {
+            let source = overrides?.child("rFont") == nil && overrides?.child("scheme") == nil ? font : overrides
+            let name = source?.child("rFont")?["val"] ?? source?.child("name")?["val"]
+            let scheme = source?.child("scheme")?["val"]
+            let style = FontStyle(bold: (overrides?.child("b") ?? font?.child("b"))?.enabled ?? false,
+                                  italic: (overrides?.child("i") ?? font?.child("i"))?.enabled ?? false)
+            // There is no text evidence for a formula without a cached result.
+            guard let text else {
+                result.add(scheme.flatMap { theme.resolve($0, script: .ascii) } ?? name)
+                return
+            }
+            for (script, characters) in Script.groups(text) {
+                if let scheme, ["major","minor"].contains(scheme) {
+                    if let resolved = theme.resolve(scheme, script: script) {
+                        result.add(resolved, characters: characters, style: style)
+                    } else {
+                        result.warnings.insert("无法解析主题字体 \(scheme)")
+                        result.add(name)
+                    }
+                } else { result.add(name, characters: characters, style: style) }
+            }
         }
 
         for path in sheets {
@@ -51,6 +64,7 @@ public struct ExcelReader: DocumentReader {
                     let font = fonts.item(fontID ?? "0")
                     if style != nil && format == nil || !fonts.isEmpty && font == nil {
                         result.warnings.insert("部分单元格的样式索引无效")
+                        continue
                     }
                     let rich: Element?
                     if cell["t"] == "s" {
@@ -62,9 +76,9 @@ public struct ExcelReader: DocumentReader {
                         for run in rich.children where run.name == "r" {
                             guard let text = run.child("t")?.text, !text.isEmpty else { continue }
                             let props = run.child("rPr")
-                            record(props?.child("rFont") == nil && props?.child("scheme") == nil ? font : props, text)
+                            record(font, text, overrides: props)
                         }
-                    } else { record(font, value.isEmpty ? "0" : value) }
+                    } else { record(font, value.isEmpty ? nil : value) }
                 }
             }
         }
